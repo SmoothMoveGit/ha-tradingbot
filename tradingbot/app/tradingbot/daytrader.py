@@ -597,7 +597,10 @@ class IntradaySim:
         self.closes: dict[date, datetime] = {}
         for bs in bars.values():
             for b in bs:
-                d = b.time.astimezone(NY).date()
+                ny = b.time.astimezone(NY)
+                if not (9, 30) <= (ny.hour, ny.minute) < (16, 0):
+                    continue  # Vor- und Nachbörse zählen nicht (IEX liefert auch Kerzen bis 20 Uhr)
+                d = ny.date()
                 end = b.time + timedelta(minutes=5)
                 if d not in self.closes or end > self.closes[d]:
                     self.closes[d] = end

@@ -898,7 +898,8 @@ def test_daytrader_sim_intrabar_stop_and_half_day():
     t0 = datetime(2026, 11, 27, 15, 0, tzinfo=timezone.utc)  # 10:00 NY, verkürzter Tag
     bars = [Bar(t0, 100, 100, 100, 100, 1000),
             Bar(t0 + timedelta(minutes=5), 100, 100.5, 97.0, 99.5, 1000),   # Tief unter Stop, Schluss darüber
-            Bar(datetime(2026, 11, 27, 17, 55, tzinfo=timezone.utc), 99, 99, 99, 99, 1000)]  # letzte Kerze 12:55 NY
+            Bar(datetime(2026, 11, 27, 17, 55, tzinfo=timezone.utc), 99, 99, 99, 99, 1000),  # letzte Kerze 12:55 NY
+            Bar(datetime(2026, 11, 27, 21, 0, tzinfo=timezone.utc), 99, 99, 99, 99, 10)]     # Nachbörse 16:00 NY
     sim = IntradaySim({"X": bars}, 1000.0, slippage=0.0, realistic=True)
     sim.set_time(t0 + timedelta(minutes=5))
     sim.buy_notional("X", 500.0)

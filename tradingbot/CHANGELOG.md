@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.21
+- Fix zu 0.8.20: Der Handelsschluss im Backtest wurde aus allen Kerzen inklusive Nachbörse bestimmt (bis 20 Uhr), dadurch hielt der Backtest Positionen über Nacht. Jetzt zählen nur Kerzen der regulären Handelszeit.
+
 ## 0.8.20
 - Daytrader-Backtest realistischer: Stops greifen wie echte Stop-Orders beim Kerzentief (vorher erst, wenn eine 5-min-Kerze unter dem Stop schloss), und verkürzte Handelstage (z. B. Black Friday, Schluss 13 Uhr) werden erkannt (vorher hielt der Backtest Positionen dann übers Wochenende). Der Vergleich von Live und Backtest für 24.11.–04.12. hat beide Fehler gezeigt.
 - Startvergleich: realistisch gegen alte Rechnung, dazu keine Käufe ab 11:30 bzw. 12:30 New Yorker Zeit. Live-Handel unverändert.
