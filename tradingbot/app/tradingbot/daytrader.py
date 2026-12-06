@@ -662,7 +662,8 @@ class IntradaySim:
         return None
 
 
-def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None = None) -> dict:
+def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None = None,
+             from_date: date | None = None) -> dict:
     """Regeln über historische 5-Minuten-Kerzen, alle 5 min ein Zyklus. Die ersten Tage dienen nur
     zum Einlaufen der Indikatoren, wenn test_days gesetzt ist."""
     from dataclasses import replace
@@ -677,11 +678,14 @@ def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None =
     if test_days:
         start = all_days[-test_days] if len(all_days) >= test_days else all_days[0]
         times = [t for t in times if t.astimezone(NY).date() >= start]
+    if from_date:
+        times = [t for t in times if t.astimezone(NY).date() >= from_date]
     days = set()
     for t in times:
         days.add(t.astimezone(NY).date())
         sim.set_time(t)
         bot.cycle(t)
+    log = bot.storage.db.execute("SELECT time, symbol, side, price, pnl, reason FROM trades ORDER BY id").fetchall()
     rows = bot.storage.db.execute("SELECT pnl, reason FROM trades WHERE side='sell'").fetchall()
     sells = [p for p, _ in rows]
     exits: dict[str, int] = {}
@@ -693,7 +697,8 @@ def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None =
     return {"start": cfg.start_budget, "end": bot.capital(), "days": len(days), "trades": len(sells),
             "win_rate": len(wins) / len(sells) if sells else 0.0,
             "avg_win": sum(wins) / len(wins) if wins else 0.0,
-            "avg_loss": sum(losses) / len(losses) if losses else 0.0, "stats": bot.stats, "exits": exits}
+            "avg_loss": sum(losses) / len(losses) if losses else 0.0, "stats": bot.stats, "exits": exits,
+            "log": log}
 
 
 def config_from_env(watchlist: list, **overrides) -> DayConfig:

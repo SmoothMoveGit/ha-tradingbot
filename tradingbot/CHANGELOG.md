@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.19
+- Daytrader: Backtest über genau den Live-Zeitraum ab 24.11. (Kapital 1330 $) mit jedem einzelnen Trade im Log (DAYTRADER-LIVEZEIT, DAYTRADER-BTTRADE), um Live und Backtest Trade für Trade zu vergleichen. Nur Backtest, Live-Handel unverändert.
+- 20.000-€-Varianten aus dem Startvergleich entfernt (Ergebnis steht im Changelog 0.8.18).
+
 ## 0.8.18
 - Daytrader-Vergleich beim Start mit 20.000 € (23.000 $) Startkapital, mit 1 € Gebühr je Order und mit doppelter Kursabweichung. Nur Backtest, der Live-Daytrader bleibt bei 1100 $ + Sonderzahlung.
 

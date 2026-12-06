@@ -134,14 +134,24 @@ def daytrade(cfg) -> int:
             log.info("DAYTRADER-DATEN %d von %d Werten mit Kursdaten", sum(1 for s in w60 if bars.get(s)), len(w60))
             base = {**LOOSE, "watchlist": w60, **exit_b}
             # 0.8.14: aktiv 60 Werte, zum Vergleich die 40 Werte bis 0.8.13 (wöchentlich prüfen)
-            # 0.8.18: Michi fragt, was der Daytrader mit 20.000 EUR (~23.000 $, Kurs 1,15) machen würde.
-            # Gebühr 1 EUR je Order (~1,15 $) wie bei Trade Republic, Alpaca selbst nimmt keine Ordergebühr.
-            big = {**base, "start_budget": 23000.0}
+            # 0.8.19: Live lief schwächer als der Backtest. Gleicher Zeitraum wie live (ab 24.11.) mit
+            # Kapital 1330 $ und jedem einzelnen Trade im Log, damit man Live und Backtest Trade für Trade
+            # vergleichen kann (andere Signale oder gleiche Signale mit schlechterem Ausgang?)
+            from datetime import date as _date
+            try:
+                lp = config_from_env(w60, **{k: v for k, v in base.items() if k != "watchlist"})
+                lp.start_budget = 1330.0
+                r = day_backtest(lp, {s: bars.get(s, []) for s in w60}, from_date=_date(2026, 11, 24))
+                log.info("DAYTRADER-LIVEZEIT Backtest ab 24.11., %d Handelstage: %.2f $ -> %.2f $ (%+.2f $), %d Trades, "
+                         "%.0f%% Gewinner, Ausstiege %s", r["days"], r["start"], r["end"], r["end"] - r["start"],
+                         r["trades"], r["win_rate"] * 100, ", ".join(f"{k} {v}" for k, v in r["exits"].items()))
+                for t, sym, side, price, pnl, reason in r["log"]:
+                    log.info("DAYTRADER-BTTRADE %s %s %s %.2f %+.2f %s", t[:16], sym, side, price, pnl or 0.0,
+                             (reason or "")[:60])
+            except Exception as e:
+                log.warning("Livezeit-Backtest fehlgeschlagen: %s", e)
             variants = [
                 (f"aktiv: {len(w60)} Werte, 1100 $", base),
-                ("20.000 EUR = 23.000 $", big),
-                ("23.000 $ mit 1 EUR Gebühr je Order", {**big, "sim_fee": 1.15}),
-                ("23.000 $ mit doppelter Kursabweichung (0,1 % je Seite)", {**big, "sim_slippage": 0.001}),
                 ("1100 $ mit 1 EUR Gebühr je Order", {**base, "sim_fee": 1.15}),
             ]
             for name, over in variants:
