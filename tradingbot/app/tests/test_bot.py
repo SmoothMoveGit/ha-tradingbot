@@ -854,12 +854,12 @@ def test_rotation_buys_top_n_equal_weight_once_per_month():
 
 def test_rotation_invests_deposit_and_sells_on_sec_filing():
     from tradingbot.sec import parse_atom
-    bot, broker = make_rotation_bot()
-    bot.run_cycle(today=date(2026, 11, 16))
+    bot, broker = make_rotation_bot()  # alles am heutigen Tag: SEC-Sperre gilt ab heute, kein Monatswechsel
+    bot.run_cycle(today=date.today())
     n = len(bot.storage.recent_trades(100))
     bot.cfg.risk.extra_deposits = 200
     broker.cash += 200
-    bot.run_cycle(today=date(2026, 11, 17))
+    bot.run_cycle(today=date.today())
     meta = bot.storage.all_meta()
     assert meta["A"] == pytest.approx(600, abs=2) and meta["B"] == pytest.approx(600, abs=2)
     assert len(bot.storage.recent_trades(100)) == n + 2
