@@ -889,3 +889,24 @@ def test_daytrader_sim_fee_in_pnl():
     pnl = (sell.price - buy.price) * buy.qty
     assert abs(pnl - (-2.0)) < 1e-6
     assert abs(sim.cash - 998.0) < 1e-6
+
+
+def test_daytrader_sim_intrabar_stop_and_half_day():
+    from datetime import datetime, timezone, timedelta
+    from tradingbot.daytrader import IntradaySim
+    from tradingbot.broker.base import Bar
+    t0 = datetime(2026, 11, 27, 15, 0, tzinfo=timezone.utc)  # 10:00 NY, verkürzter Tag
+    bars = [Bar(t0, 100, 100, 100, 100, 1000),
+            Bar(t0 + timedelta(minutes=5), 100, 100.5, 97.0, 99.5, 1000),   # Tief unter Stop, Schluss darüber
+            Bar(datetime(2026, 11, 27, 17, 55, tzinfo=timezone.utc), 99, 99, 99, 99, 1000)]  # letzte Kerze 12:55 NY
+    sim = IntradaySim({"X": bars}, 1000.0, slippage=0.0, realistic=True)
+    sim.set_time(t0 + timedelta(minutes=5))
+    sim.buy_notional("X", 500.0)
+    sim.ensure_stop("X", 5.0, 98.0)
+    sim.set_time(t0 + timedelta(minutes=10))
+    assert "X" not in sim.holdings
+    fill = sim.last_sell_fill("X")
+    assert fill and abs(fill.price - 98.0) < 1e-9
+    assert abs(sim.minutes_to_close(t0) - 180) < 1e-9   # Schluss 13:00 NY
+    old = IntradaySim({"X": bars}, 1000.0, slippage=0.0, realistic=False)
+    assert abs(old.minutes_to_close(t0) - 360) < 1e-9

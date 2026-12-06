@@ -77,6 +77,9 @@ class DayConfig:
     # nur Backtest: Kursabweichung je Seite (halbe Spanne) und feste Gebühr je Order in USD
     sim_slippage: float = 0.0005
     sim_fee: float = 0.0
+    # nur Backtest: Stop wie eine echte Stop-Order beim Broker (greift beim Kerzentief, nicht erst beim
+    # Schlusskurs) und verkürzte Handelstage (z. B. Black Friday, Schluss 13 Uhr) aus den Kursdaten
+    sim_realistic: bool = True
 
 
 # Zusätzliche, sehr liquide US-Werte: mehr Kandidaten heißt mehr Signale, ohne die Regeln aufzuweichen
@@ -577,7 +580,8 @@ class DayTrader:
 class IntradaySim:
     """Spielt historische 5-Minuten-Kerzen ab (für den Backtest). Ausführung zum Schlusskurs der Kerze."""
 
-    def __init__(self, bars: dict[str, list[Bar]], cash: float, slippage: float = 0.0005, fee: float = 0.0):
+    def __init__(self, bars: dict[str, list[Bar]], cash: float, slippage: float = 0.0005, fee: float = 0.0,
+                 realistic: bool = False):
         self.bars = bars
         self.cash = cash
         self.slippage = slippage  # halbe Spanne zwischen Kauf- und Verkaufskurs
@@ -586,12 +590,32 @@ class IntradaySim:
         self.now = None
         self.idx = {s: 0 for s in bars}
         self._times = {s: [b.time for b in bs] for s, bs in bars.items()}
+        self.realistic = realistic
+        self.stops: dict[str, float] = {}
+        self.stop_fills: dict[str, Fill] = {}
+        # Handelsschluss je Tag = Ende der letzten Kerze an diesem Tag (verkürzte Tage enden um 13 Uhr)
+        self.closes: dict[date, datetime] = {}
+        for bs in bars.values():
+            for b in bs:
+                d = b.time.astimezone(NY).date()
+                end = b.time + timedelta(minutes=5)
+                if d not in self.closes or end > self.closes[d]:
+                    self.closes[d] = end
 
     def set_time(self, now: datetime) -> None:
         self.now = now
         for s, bs in self.bars.items():
             i = self.idx[s]
             while i < len(bs) and bs[i].time + timedelta(minutes=5) <= now:
+                b = bs[i]
+                stop = self.stops.get(s)
+                if self.realistic and stop and s in self.holdings and b.low <= stop:
+                    # Stop-Order beim Broker: Verkauf zum Stop, bei Kurslücke zum (schlechteren) Eröffnungskurs
+                    qty, _ = self.holdings.pop(s)
+                    self.stops.pop(s, None)
+                    price = min(stop, b.open) * (1 - self.slippage) - self.fee / qty
+                    self.cash += qty * price
+                    self.stop_fills[s] = Fill(s, "sell", qty, price)
                 i += 1
             self.idx[s] = i
 
@@ -603,7 +627,10 @@ class IntradaySim:
 
     def minutes_to_close(self, now: datetime) -> float:
         n = now.astimezone(NY)
-        return (n.replace(hour=16, minute=0, second=0, microsecond=0) - n).total_seconds() / 60
+        close = self.closes.get(n.date()) if self.realistic else None
+        if close is None:
+            close = n.replace(hour=16, minute=0, second=0, microsecond=0)
+        return (close - n).total_seconds() / 60
 
     def intraday_bars(self, symbols, now, days: int = 0) -> dict[str, list[Bar]]:
         d = now.astimezone(NY).date() - timedelta(days=days)
@@ -637,12 +664,14 @@ class IntradaySim:
         if sym not in self.holdings:
             return None
         qty, _ = self.holdings.pop(sym)
+        self.stops.pop(sym, None)
         price = self._price(sym) * (1 - self.slippage) - self.fee / qty
         self.cash += qty * price
         return Fill(sym, "sell", qty, price)
 
-    def ensure_stop(self, *a) -> None:
-        pass
+    def ensure_stop(self, sym: str, qty: float = 0.0, stop: float = 0.0) -> None:
+        if stop:
+            self.stops[sym] = stop
 
     def daily_bars(self, sym: str, days: int) -> list[Bar]:
         """Tageskerzen aus den 5-Minuten-Kerzen (nur abgeschlossene Tage vor der Simulationszeit)."""
@@ -658,8 +687,8 @@ class IntradaySim:
         today = self.now.astimezone(NY).date()
         return [b for b in self._daily[sym] if session_of(b) < today][-days:]
 
-    def last_sell_fill(self, *a):
-        return None
+    def last_sell_fill(self, sym: str, *a):
+        return self.stop_fills.pop(sym, None)
 
 
 def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None = None,
@@ -668,7 +697,7 @@ def backtest(cfg: DayConfig, bars: dict[str, list[Bar]], test_days: int | None =
     zum Einlaufen der Indikatoren, wenn test_days gesetzt ist."""
     from dataclasses import replace
     cfg = replace(cfg, extra_deposit=0.0)  # Backtest immer mit dem Startbudget
-    sim = IntradaySim(bars, cfg.start_budget, cfg.sim_slippage, cfg.sim_fee)
+    sim = IntradaySim(bars, cfg.start_budget, cfg.sim_slippage, cfg.sim_fee, cfg.sim_realistic)
     bot = DayTrader(cfg, sim, Storage(":memory:"))
     bot.stats = {}
     bot.log = QUIET  # Backtest-Trades nicht ins Protokoll, sonst sehen sie echt aus

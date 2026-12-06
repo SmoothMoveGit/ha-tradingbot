@@ -134,7 +134,7 @@ def daytrade(cfg) -> int:
             log.info("DAYTRADER-DATEN %d von %d Werten mit Kursdaten", sum(1 for s in w60 if bars.get(s)), len(w60))
             base = {**LOOSE, "watchlist": w60, **exit_b}
             # 0.8.14: aktiv 60 Werte, zum Vergleich die 40 Werte bis 0.8.13 (wöchentlich prüfen)
-            # 0.8.19: Live lief schwächer als der Backtest. Gleicher Zeitraum wie live (ab 24.11.) mit
+            # 0.8.19/0.8.20: Live lief schwächer als der Backtest. Gleicher Zeitraum wie live (ab 24.11.) mit
             # Kapital 1330 $ und jedem einzelnen Trade im Log, damit man Live und Backtest Trade für Trade
             # vergleichen kann (andere Signale oder gleiche Signale mit schlechterem Ausgang?)
             from datetime import date as _date
@@ -150,9 +150,13 @@ def daytrade(cfg) -> int:
                              (reason or "")[:60])
             except Exception as e:
                 log.warning("Livezeit-Backtest fehlgeschlagen: %s", e)
+            # 0.8.20: Backtest rechnet Stops jetzt wie echte Stop-Orders (Kerzentief) und kennt verkürzte
+            # Handelstage. Zum Vergleich die alte Rechnung (Stop erst beim Schlusskurs, Schluss immer 16 Uhr).
             variants = [
-                (f"aktiv: {len(w60)} Werte, 1100 $", base),
-                ("1100 $ mit 1 EUR Gebühr je Order", {**base, "sim_fee": 1.15}),
+                (f"aktiv: {len(w60)} Werte, 1100 $ (realistisch)", base),
+                ("aktiv, alte Backtest-Rechnung", {**base, "sim_realistic": False}),
+                ("realistisch + keine Käufe ab 11:30 NY", {**base, "no_entry_last_min": 270}),
+                ("realistisch + keine Käufe ab 12:30 NY", {**base, "no_entry_last_min": 210}),
             ]
             for name, over in variants:
                 over = dict(over)

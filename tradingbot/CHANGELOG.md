@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.20
+- Daytrader-Backtest realistischer: Stops greifen wie echte Stop-Orders beim Kerzentief (vorher erst, wenn eine 5-min-Kerze unter dem Stop schloss), und verkürzte Handelstage (z. B. Black Friday, Schluss 13 Uhr) werden erkannt (vorher hielt der Backtest Positionen dann übers Wochenende). Der Vergleich von Live und Backtest für 24.11.–04.12. hat beide Fehler gezeigt.
+- Startvergleich: realistisch gegen alte Rechnung, dazu keine Käufe ab 11:30 bzw. 12:30 New Yorker Zeit. Live-Handel unverändert.
+
 ## 0.8.19
 - Daytrader: Backtest über genau den Live-Zeitraum ab 24.11. (Kapital 1330 $) mit jedem einzelnen Trade im Log (DAYTRADER-LIVEZEIT, DAYTRADER-BTTRADE), um Live und Backtest Trade für Trade zu vergleichen. Nur Backtest, Live-Handel unverändert.
 - 20.000-€-Varianten aus dem Startvergleich entfernt (Ergebnis steht im Changelog 0.8.18).
