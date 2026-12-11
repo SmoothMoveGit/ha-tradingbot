@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.22
+- Daytrader-Startvergleich: RSI-Obergrenze beim Kauf 75 (aktiv) gegen 72 und 70, dazu Ergebnis je RSI-Bereich (DAYTRADER-RSI). Nur Backtest, Live-Handel unverändert.
+
 ## 0.8.21
 - Fix zu 0.8.20: Der Handelsschluss im Backtest wurde aus allen Kerzen inklusive Nachbörse bestimmt (bis 20 Uhr), dadurch hielt der Backtest Positionen über Nacht. Jetzt zählen nur Kerzen der regulären Handelszeit.
 

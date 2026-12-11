@@ -911,3 +911,12 @@ def test_daytrader_sim_intrabar_stop_and_half_day():
     assert abs(sim.minutes_to_close(t0) - 180) < 1e-9   # Schluss 13:00 NY
     old = IntradaySim({"X": bars}, 1000.0, slippage=0.0, realistic=False)
     assert abs(old.minutes_to_close(t0) - 360) < 1e-9
+
+
+def test_rsi_buckets_summary():
+    from tradingbot.__main__ import rsi_buckets
+    trades = [("t", "A", "buy", 1, 0, "Pullback RSI 73, Vol 1.0x"), ("t", "A", "sell", 1, -2.0, "Stop"),
+              ("t", "B", "buy", 1, 0, "Pullback RSI 62, Vol 1.0x"), ("t", "B", "sell", 1, 3.0, "Kursziel")]
+    out = rsi_buckets(trades)
+    assert "RSI 72-75: 1 Trades -2.00 $ (0 Gewinner)" in out
+    assert "RSI 60-65: 1 Trades +3.00 $ (1 Gewinner)" in out

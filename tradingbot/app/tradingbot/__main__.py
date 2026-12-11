@@ -108,6 +108,25 @@ def backtest(cfg, years: float, variants: bool = False) -> int:
     return 0
 
 
+def rsi_buckets(trades) -> str:
+    """Ergebnis der Backtest-Trades nach RSI beim Kauf (aus dem Kaufgrund 'Pullback RSI 67, ...')."""
+    import re
+    open_rsi: dict[str, float] = {}
+    buckets: dict[str, list[float]] = {}
+    for _t, sym, side, _price, pnl, reason in trades:
+        if side == "buy":
+            m = re.search(r"RSI (\d+)", reason or "")
+            if m:
+                open_rsi[sym] = float(m.group(1))
+        elif sym in open_rsi:
+            rsi = open_rsi.pop(sym)
+            key = "<60" if rsi < 60 else "60-65" if rsi < 65 else "65-70" if rsi < 70 else "70-72" if rsi < 72 else "72-75"
+            buckets.setdefault(key, []).append(pnl or 0.0)
+    order = ["<60", "60-65", "65-70", "70-72", "72-75"]
+    return ", ".join(f"RSI {k}: {len(buckets[k])} Trades {sum(buckets[k]):+.2f} $ "
+                     f"({sum(1 for p in buckets[k] if p > 0)} Gewinner)" for k in order if k in buckets)
+
+
 def daytrade(cfg) -> int:
     """Zweiter Bot (nur Spielgeld): erst Backtest der letzten Wochen, dann Daytrading."""
     from .broker.alpaca import AlpacaBroker
@@ -152,11 +171,11 @@ def daytrade(cfg) -> int:
                 log.warning("Livezeit-Backtest fehlgeschlagen: %s", e)
             # 0.8.20: Backtest rechnet Stops jetzt wie echte Stop-Orders (Kerzentief) und kennt verkürzte
             # Handelstage. Zum Vergleich die alte Rechnung (Stop erst beim Schlusskurs, Schluss immer 16 Uhr).
+            # 0.8.22: Live-Stops kamen oft bei Käufen mit RSI 72-75. Vergleich der RSI-Obergrenze (aktiv 75).
             variants = [
-                (f"aktiv: {len(w60)} Werte, 1100 $ (realistisch)", base),
-                ("aktiv, alte Backtest-Rechnung", {**base, "sim_realistic": False}),
-                ("realistisch + keine Käufe ab 11:30 NY", {**base, "no_entry_last_min": 270}),
-                ("realistisch + keine Käufe ab 12:30 NY", {**base, "no_entry_last_min": 210}),
+                (f"aktiv: {len(w60)} Werte, RSI bis 75", base),
+                ("RSI bis 72", {**base, "rsi_max": 72.0}),
+                ("RSI bis 70", {**base, "rsi_max": 70.0}),
             ]
             for name, over in variants:
                 over = dict(over)
@@ -166,6 +185,7 @@ def daytrade(cfg) -> int:
                          "Schnitt Gewinn %+.2f $ / Verlust %+.2f $", name, r["days"], r["start"], r["end"],
                          (r["end"] / r["start"] - 1) * 100, r["trades"], r["win_rate"] * 100, r["avg_win"], r["avg_loss"])
                 log.info("DAYTRADER-AUSSTIEGE %s: %s", name, ", ".join(f"{k} {v}" for k, v in r["exits"].items()))
+                log.info("DAYTRADER-RSI %s: %s", name, rsi_buckets(r.get("log", [])))
                 if r["stats"]:
                     log.info("DAYTRADER-FILTER %s: %s", name,
                              ", ".join(f"{k} {v}" for k, v in sorted(r["stats"].items(), key=lambda kv: -kv[1])))
