@@ -156,19 +156,42 @@ class TradingBot:
         self.storage.record_trade(sym, "sell", fill.qty, fill.price, reason, pnl)
         log.info("TEILVERKAUF %s %.4f @ %.2f | %s | G/V %+.2f", sym, fill.qty, fill.price, reason, pnl)
 
-    def momentum_scores(self) -> dict[str, float]:
-        """12-Monats-Rendite ohne den letzten Monat, nur aus Kursen bis heute."""
+    def momentum_scores(self) -> tuple[dict[str, float], list[str]]:
+        """12-Monats-Rendite ohne den letzten Monat, nur aus Kursen bis heute. Dazu die Aktien ohne Kursdaten."""
         st = self.cfg.strategy
-        out = {}
+        out, missing = {}, []
         for sym in self.cfg.watchlist:
             try:
                 c = [b.close for b in self.broker.daily_bars(sym, st.rotation_lookback + 5)]
             except Exception:
                 log.exception("Kursdaten für %s fehlen", sym)
-                continue
-            if len(c) > st.rotation_lookback:
+                c = []
+            if not c:
+                missing.append(sym)
+            elif len(c) > st.rotation_lookback:
                 out[sym] = c[-1 - st.rotation_skip] / c[-1 - st.rotation_lookback] - 1
-        return out
+        return out, missing
+
+    def _rotation_scores(self, month: str, today: date) -> dict[str, float] | None:
+        """Werte für die Rotation, oder None, solange Kursdaten fehlen.
+
+        Ohne diese Sperre würde ein Ausfall des Kursdienstes am Rotationstag alles verkaufen, und der Bot
+        bliebe einen Monat in bar. Fehlen Daten länger als 3 Tage, zählt, was da ist (mindestens Top N).
+        """
+        scores, missing = self.momentum_scores()
+        enough = len(scores) >= min(self.cfg.strategy.rotation_top_n, len(self.cfg.watchlist))
+        if enough and not missing:
+            return scores
+        first = json.loads(self.storage.get("rotation_wait", "{}")).get(month)
+        if not first:
+            first = today.isoformat()
+            self.storage.set("rotation_wait", json.dumps({month: first}))
+            self.reporter.notify("Tradingbot: Rotation verschoben",
+                                 f"Kursdaten fehlen ({', '.join(missing) or 'zu wenig Verlauf'}), neuer Versuch folgt.")
+        if enough and (today - date.fromisoformat(first)).days >= 3:
+            return scores
+        log.warning("ROTATION %s verschoben: Kursdaten fehlen für %s", month, ", ".join(missing) or "zu viele Aktien")
+        return None
 
     def _rotate(self, positions: dict, meta: dict, today: date, limit: str | None) -> None:
         """Momentum-Rotation: Notbremse jeden Lauf, Umschichten einmal im Monat, neues Geld sofort anlegen."""
@@ -180,7 +203,8 @@ class TradingBot:
             elif self._news_panic(sym):
                 reason = "sehr negative Nachricht"
             if reason:
-                self._sell(sym, reason, meta, today)
+                if self._sell(sym, reason, meta, today):
+                    self.storage.set(f"emergency:{sym}", today.isoformat())
                 positions.pop(sym)
         if limit == "day":
             self.status = "Tageslimit erreicht"
@@ -188,8 +212,8 @@ class TradingBot:
         self.status = "handelt"
         month = f"{today:%Y-%m}"
         picks = json.loads(self.storage.get("rotation_picks", "[]"))
-        if self.storage.get("rotation_month") != month:
-            scores = self.momentum_scores()
+        scores = self._rotation_scores(month, today) if self.storage.get("rotation_month") != month else None
+        if scores is not None:
             ok = {s: v for s, v in scores.items() if not self.news.sec_block(s, today)
                   and self.news.latest_shock(s) > st.panic_news_threshold}
             picks = sorted(ok, key=ok.get, reverse=True)[: st.rotation_top_n]
@@ -217,18 +241,29 @@ class TradingBot:
             now_value = held[sym].market_value if sym in meta and sym in held else 0.0
             gap = target - max(now_value, meta.get(sym, 0.0))
             amount = min(gap, self.risk.free_budget(sum(meta.values()), self.broker.account().cash))
+            sold = self.storage.get(f"emergency:{sym}")  # nach einer Notbremse nicht gleich wieder kaufen
+            if sold and (today - date.fromisoformat(sold)).days < r.rebuy_cooldown_days:
+                continue
             if (amount >= r.min_order_value and not self.news.sec_block(sym, today)
                     and self.news.latest_shock(sym) > st.panic_news_threshold):
                 self._buy(sym, amount, f"Rotation: Top {st.rotation_top_n} nach 12-Monats-Rendite", meta)
 
-    def _sell(self, symbol: str, reason: str, meta: dict, today: date) -> None:
+    def _sell(self, symbol: str, reason: str, meta: dict, today: date) -> bool:
         fill = self.broker.sell_all(symbol)
         if fill:
             self._record_sell(symbol, fill, reason, meta, today)
+        return bool(fill)
 
     def _record_sell(self, symbol: str, fill, reason: str, meta: dict, today: date) -> None:
-        pnl = fill.qty * fill.price - meta.get(symbol, 0.0)
+        frac = fill.sold_fraction
+        pnl = fill.qty * fill.price - meta.get(symbol, 0.0) * frac
         self.storage.record_trade(symbol, "sell", fill.qty, fill.price, reason, pnl)
+        if frac < 1:  # nur ein Teil ging durch: Rest weiter verwalten
+            self.storage.reduce_meta(symbol, frac)
+            meta[symbol] = self.storage.all_meta()[symbol]
+            log.warning("VERKAUF %s nur teilweise: %.4f @ %.2f, Rest %.4f | %s", symbol, fill.qty, fill.price,
+                        fill.remaining, reason)
+            return
         self.storage.close_meta(symbol)
         self.storage.set(f"sold:{symbol}", today.isoformat())
         meta.pop(symbol, None)
@@ -360,6 +395,10 @@ class TradingBot:
         if self.risk.halted:
             self.status = "Not-Aus"
             log.error("Bot ist per Not-Aus angehalten (max. Drawdown). 'python -m tradingbot reset-halt' zum Fortsetzen.")
+            if self.storage.all_meta() and self.broker.market_open():  # Not-Aus-Verkauf war nicht vollständig
+                positions, meta = self._own_positions()
+                for sym in list(positions):
+                    self._sell(sym, "Not-Aus Drawdown", meta, today)
             return
         if deposit := self.risk.apply_deposits(today):
             log.info("Monatliche Einzahlung gebucht: +%.2f $, Kapital jetzt %.2f $", deposit, self.risk.bot_capital())

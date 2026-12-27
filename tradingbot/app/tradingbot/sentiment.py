@@ -58,7 +58,7 @@ class SentimentEngine:
                 self.engine = "lexicon"
             else:
                 import anthropic
-                self._client = anthropic.Anthropic()
+                self._client = anthropic.Anthropic(timeout=90)
 
     def score_many(self, texts: list[str], fallback_only: bool = False) -> list[float]:
         if not texts:

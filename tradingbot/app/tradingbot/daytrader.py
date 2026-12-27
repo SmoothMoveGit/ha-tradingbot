@@ -361,7 +361,9 @@ class DayTrader:
         if self._sec_today.get("_day") != str(today):
             self._sec_today = {"_day": str(today)}
         try:
-            start = datetime(today.year, today.month, today.day, tzinfo=NY)
+            # ab dem letzten Börsenschluss: die meisten Pflichtmeldungen kommen abends nach Handelsende
+            back = {0: 3, 6: 2}.get(today.weekday(), 1)
+            start = datetime(today.year, today.month, today.day, 16, tzinfo=NY) - timedelta(days=back)
             for f in self.sec.fetch(self.cfg.watchlist, start, now):
                 sym = f["symbols"][0]
                 if sym not in self._sec_today:
@@ -388,10 +390,15 @@ class DayTrader:
         return json.loads(self.storage.get(f"plan:{sym}", "{}"))
 
     def _record_exit(self, sym: str, fill: Fill, reason: str, meta: dict, now: datetime) -> None:
-        pnl = fill.qty * fill.price - meta.get(sym, 0.0)
+        frac = fill.sold_fraction
+        pnl = fill.qty * fill.price - meta.get(sym, 0.0) * frac
         self.storage.record_trade(sym, "sell", fill.qty, fill.price, reason, pnl, when=now)
-        self.storage.close_meta(sym)
-        meta.pop(sym, None)
+        if frac < 1:  # nur ein Teil ging durch: Rest im nächsten Zyklus verkaufen
+            self.storage.reduce_meta(sym, frac)
+            meta[sym] = self.storage.all_meta()[sym]
+        else:
+            self.storage.close_meta(sym)
+            meta.pop(sym, None)
         today = now.astimezone(NY).date()
         d = self._day(today)
         d["pnl"] += pnl

@@ -40,6 +40,8 @@ Käufe, Verkäufe und Not-Aus kommen als Benachrichtigung (Option *Benachrichtig
 
 Beim ersten Start jeder neuen Version testet der Bot seine Regeln gegen die echten Tageskurse der letzten 3 Jahre und schreibt das Ergebnis ins Protokoll (Zeilen mit `BACKTEST`). Nachrichten gibt es rückwirkend nicht, getestet werden Trend-Signal und Risikoregeln.
 
+Der Block `LANGZEIT` rechnet die Momentum-Rotation zusätzlich ab 2017 (Kurse aller US-Börsen, kostenlos bei Alpaca ab 2016), mit Ergebnis je Jahr. Entscheidend ist der Abstand zur Zeile „alle … gleich“: Sie zeigt, was dieselben Aktien ohne jede Auswahlregel gebracht hätten.
+
 Ist eine monatliche Einzahlung eingestellt, rechnet der Backtest sie mit ein. Die Rendite bezieht sich dann auf alles Eingezahlte, und der ETF-Vergleich kauft mit denselben Einzahlungen. Zwei Varianten testen einen 2x-Hebel (täglich angepasst wie ein Faktor-Zertifikat, 4 % Kosten pro Jahr). Das ist nur eine Näherung, kein echtes Derivat.
 
 ## Nachrichten
