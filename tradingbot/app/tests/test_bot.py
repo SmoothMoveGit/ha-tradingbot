@@ -920,3 +920,181 @@ def test_rsi_buckets_summary():
     out = rsi_buckets(trades)
     assert "RSI 72-75: 1 Trades -2.00 $ (0 Gewinner)" in out
     assert "RSI 60-65: 1 Trades +3.00 $ (1 Gewinner)" in out
+
+
+def test_rotation_waits_when_price_data_missing():
+    bot, broker = make_rotation_bot()
+    bot.run_cycle(today=date(2026, 11, 16))
+    n = len(bot.storage.recent_trades(100))
+    real = broker.daily_bars
+
+    def down(symbol, days):
+        raise ConnectionError("Kursdienst weg")
+
+    broker.daily_bars = down
+    for d in (1, 2, 8):  # auch nach Tagen ganz ohne Daten: nichts verkaufen
+        bot.run_cycle(today=date(2026, 12, d))
+    assert set(bot.storage.all_meta()) == {"A", "B"} and len(bot.storage.recent_trades(100)) == n
+    assert bot.storage.get("rotation_month") == "2026-11"
+    broker.daily_bars = lambda s, days: down(s, days) if s == "D" else real(s, days)
+    bot.run_cycle(today=date(2026, 12, 9))  # nur eine Aktie fehlt, Wartezeit vorbei
+    assert bot.storage.get("rotation_month") == "2026-12"
+    bot.run_cycle(today=date(2027, 1, 4))  # neuer Monat, eine Aktie fehlt: erst warten
+    assert bot.storage.get("rotation_month") == "2026-12"
+    broker.daily_bars = real
+    bot.run_cycle(today=date(2027, 1, 4))
+    assert bot.storage.get("rotation_month") == "2027-01"
+
+
+def test_rotation_does_not_rebuy_right_after_emergency_sale():
+    bot, _ = make_rotation_bot()
+    bot.run_cycle(today=date(2026, 11, 16))
+    bot._news_panic = lambda sym: sym == "A"
+    bot.run_cycle(today=date(2026, 11, 17))
+    assert "A" not in bot.storage.all_meta()
+    bot._news_panic = lambda sym: False
+    bot.run_cycle(today=date(2026, 11, 18))
+    assert "A" not in bot.storage.all_meta()
+    bot.run_cycle(today=date(2026, 11, 19))
+    assert "A" in bot.storage.all_meta()
+
+
+def test_partial_sale_and_failed_emergency_stop_are_finished_later():
+    from tradingbot.broker.base import Fill
+    bot, broker = make_rotation_bot()
+    bot.run_cycle(today=date(2026, 11, 16))
+    real, cost = broker.sell_all, bot.storage.all_meta()["A"]
+
+    def half(symbol):
+        qty = broker.holdings[symbol][0]
+        f = broker.sell_qty(symbol, qty / 2)
+        return Fill(symbol, "sell", f.qty, f.price, qty - f.qty)
+
+    broker.sell_all = half
+    meta = bot.storage.all_meta()
+    bot._sell("A", "Test", meta, date(2026, 11, 17))
+    assert bot.storage.all_meta()["A"] == pytest.approx(cost / 2)
+    assert bot.storage.realized_pnl() == pytest.approx(0, abs=0.01)  # Kurs unverändert: kein Scheinverlust
+    broker.sell_all = lambda s: None
+    bot.storage.set("peak_value", 1e6)
+    bot.run_cycle(today=date(2026, 11, 17))
+    assert bot.risk.halted and bot.storage.all_meta()
+    broker.sell_all = real
+    bot.run_cycle(today=date(2026, 11, 17))
+    assert not bot.storage.all_meta() and not broker.holdings
+
+
+def test_deposit_does_not_hide_drawdown():
+    bot, _ = make_bot()
+    bot.storage.set("peak_value", 1100)
+    bot.cfg.risk.extra_deposits = 200
+    bot.risk.apply_extra_deposits()
+    assert float(bot.storage.get("peak_value")) == 1300
+
+
+def _alpaca(monkeypatch, trading):
+    from tradingbot.broker import alpaca as mod
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    b = mod.AlpacaBroker("k", "s")
+    b.trading = trading
+    return b, mod
+
+
+class _Order:
+    def __init__(self, status, qty=0.0, price=10.0):
+        self.id, self.status, self.filled_qty, self.filled_avg_price = "1", status, qty, price
+
+
+def test_alpaca_requests_have_timeout(monkeypatch):
+    from requests.adapters import HTTPAdapter
+    b, mod = _alpaca(monkeypatch, None)
+    seen = {}
+    monkeypatch.setattr(HTTPAdapter, "send", lambda self, r, **kw: seen.update(kw))
+    b.data._session.get_adapter("https://data.alpaca.markets").send(None, timeout=None)
+    assert seen["timeout"] == mod.HTTP_TIMEOUT
+
+
+def test_alpaca_buy_survives_lost_connection_without_double_order(monkeypatch):
+    class T:
+        sent = []
+        def get_orders(self, r): return []
+        def submit_order(self, r):
+            self.sent.append(r.client_order_id)
+            raise ConnectionError("weg")  # Order kam trotzdem an
+        def get_order_by_client_id(self, cid):
+            assert cid == self.sent[0]
+            return _Order("new")
+        polls = 0
+        def get_order_by_id(self, oid):
+            self.polls += 1
+            if self.polls == 1:
+                raise ConnectionError("weg")
+            return _Order("filled", 5.0)
+
+    t = T()
+    b, _ = _alpaca(monkeypatch, t)
+    fill = b.buy_notional("AAA", 50)
+    assert fill.qty == 5.0 and len(t.sent) == 1
+
+
+def test_alpaca_order_that_never_arrived_is_not_booked(monkeypatch):
+    from alpaca.common.exceptions import APIError
+
+    class Err(APIError):
+        def __init__(self): pass
+        def __str__(self): return "order not found"
+        status_code = 404
+
+    class T:
+        def get_orders(self, r): return []
+        def submit_order(self, r): raise ConnectionError("weg")
+        def get_order_by_client_id(self, cid): raise Err()
+
+    b, _ = _alpaca(monkeypatch, T())
+    assert b.buy_notional("AAA", 50) is None
+
+
+def test_alpaca_unfilled_rest_is_canceled_and_reported(monkeypatch):
+    class T:
+        canceled = False
+        def get_orders(self, r): return []
+        def get_open_position(self, s): return type("P", (), {"qty": "10"})()
+        def submit_order(self, r): return _Order("new")
+        def cancel_order_by_id(self, oid): self.canceled = True
+        def get_order_by_id(self, oid): return _Order("canceled" if self.canceled else "partially_filled", 4.0)
+
+    t = T()
+    b, mod = _alpaca(monkeypatch, t)
+    clock = iter(range(0, 100000, 5))
+    monkeypatch.setattr(mod.time, "time", lambda: next(clock))
+    fill = b.sell_all("AAA")
+    assert t.canceled and fill.qty == 4.0 and fill.remaining == 6.0
+
+
+def test_daytrader_sec_check_covers_previous_evening():
+    from zoneinfo import ZoneInfo
+    from tradingbot.daytrader import DayConfig, DayTrader
+    asked = []
+
+    class Sec:
+        def fetch(self, symbols, since, now):
+            asked.append(since)
+            return []
+
+    ny = ZoneInfo("America/New_York")
+    bot = DayTrader(DayConfig(watchlist=["AAA"]), None, Storage(":memory:"), sec=Sec())
+    bot._check_sec(datetime(2026, 11, 10, 11, tzinfo=ny))  # Dienstag
+    bot._check_sec(datetime(2026, 11, 9, 11, tzinfo=ny))   # Montag: seit Freitagabend
+    assert asked == [datetime(2026, 11, 9, 16, tzinfo=ny), datetime(2026, 11, 6, 16, tzinfo=ny)]
+
+
+def test_long_term_report_has_equal_weight_control():
+    from tradingbot.broker.base import Bar
+    from tradingbot.momentum import long_term
+    t0 = datetime(2016, 1, 4, tzinfo=timezone.utc)
+    days = [t0 + timedelta(days=i) for i in range(1100) if (t0 + timedelta(days=i)).weekday() < 5]
+    bars = {s: [Bar(t, p, p, p, p, 1) for i, t in enumerate(days) for p in [100 * (1 + g) ** i]]
+            for s, g in (("A", 0.001), ("B", 0.0), ("SPY", 0.0005))}
+    lines = long_term(bars, ["A", "B"], ["A", "B"], None)
+    assert "2017-02-01" in lines[0]
+    assert any("alle 2 gleich" in x and "18 " in x for x in lines) and any("SPY halten" in x for x in lines)

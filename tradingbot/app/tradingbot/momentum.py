@@ -43,6 +43,7 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
 
     cash, held, paid, units = budget, {}, budget, 0.0
     peak, max_dd, month, trades = 1.0, 0.0, None, 0
+    year_end: dict[int, float] = {}
     for d in days:
         m = d.year * 12 + d.month
         new_month = m != month
@@ -56,6 +57,7 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
         month = m
         if new_month:
             pick: list[str] = []
+            slots = min(top_n, sum(1 for s in symbols if s in series and len(hist(s, d)) > lookback)) or top_n
             if not regime or regime not in series or above_sma(regime, d):
                 scores = []
                 for s in symbols:
@@ -72,7 +74,7 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
                 if s not in pick and price(s, d):
                     cash += held.pop(s) * price(s, d) * (1 - SLIPPAGE)
                     trades += 1
-            target = value / top_n if pick else 0.0
+            target = value / slots if pick else 0.0
             for s in pick:  # auf gleiche Gewichte bringen
                 p = price(s, d)
                 if not p:
@@ -92,10 +94,11 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
         ratio = equity / paid
         peak = max(peak, ratio)
         max_dd = max(max_dd, 1 - ratio / peak)
+        year_end[d.year] = equity
     final = cash + sum(q * hist(s, days[-1])[-1] for s, q in held.items())
     bench_final = units * price(benchmark, days[-1]) if benchmark in series else None
     return {"start": days[0], "end": days[-1], "paid_in": paid, "final": final, "return_pct": final / paid - 1,
-            "max_drawdown_pct": max_dd, "trades": trades,
+            "max_drawdown_pct": max_dd, "trades": trades, "year_end": year_end,
             "benchmark_return_pct": bench_final / paid - 1 if bench_final else None}
 
 
@@ -130,6 +133,43 @@ def compare_momentum(cfg, bars: dict[str, list[Bar]], start: date, cut: date, en
     except Exception as e:
         lines.append(f"  Bot-Profil momentum: nicht berechenbar ({e})")
     lines += large_capital(cfg, bars, start, cut, end, small)
+    return lines
+
+
+def long_term(bars: dict[str, list[Bar]], small: list[str], big: list[str], benchmark: str | None) -> list[str]:
+    """Langzeitvergleich ohne Einzahlungen, mit Ergebnis je Jahr.
+
+    Wichtig ist die Zeile "alle ... gleich": Die Watchlist besteht aus heutigen Gewinnern. Was die Rotation
+    wirklich beiträgt, ist nur der Abstand zu dieser Zeile, nicht der Abstand zum ETF.
+    """
+    first = max((b[0].time.date() for s in small if (b := bars.get(s))), default=None)
+    if first is None:
+        return ["LANGZEIT: keine Kursdaten"]
+    start = date(first.year + 1, first.month, 1)  # 12 Monate Vorlauf für die erste Rotation
+    start = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    end = max(b[-1].time.date() for s in small if (b := bars.get(s)))
+    raw = dict(abs_filter=False, regime=None)
+    variants = [
+        (f"Top 4 aus {len(small)} (aktiv)", small, dict(top_n=4, **raw)),
+        (f"Top 4 aus {len(small)} + Filter", small, dict(top_n=4)),
+        (f"alle {len(small)} gleich", small, dict(top_n=len(small), **raw)),
+        (f"Top 4 aus {len(big)}", big, dict(top_n=4, **raw)),
+        (f"Top 10 aus {len(big)}", big, dict(top_n=10, **raw)),
+        (f"Top 10 aus {len(big)} + Filter", big, dict(top_n=10)),
+        (f"alle {len(big)} gleich", big, dict(top_n=len(big), **raw)),
+    ]
+    variants += [(f"{s} halten", [s], dict(top_n=1, lookback=1, skip=0, **raw))
+                 for s in dict.fromkeys(("SPY", benchmark)) if s and bars.get(s)]
+    lines = [f"LANGZEIT {start} bis {end} (ohne Einzahlungen, Watchlist aus heutiger Sicht gewählt = zu schön)"]
+    for name, syms, kw in variants:
+        r = run_momentum(bars, syms, start, end, budget=10_000.0, deposit=0.0, benchmark=benchmark, **kw)
+        years = max((r["end"] - r["start"]).days / 365.25, 0.1)
+        prev, per_year = 10_000.0, []
+        for y, v in sorted(r["year_end"].items()):
+            per_year.append(f"{y % 100:02d} {v / prev - 1:+.0%}")
+            prev = v
+        lines.append(f"  {name:24} {(1 + r['return_pct']) ** (1 / years) - 1:+6.1%} pro Jahr, Rückg. "
+                     f"{r['max_drawdown_pct']:4.0%}, {r['trades']:4d} Tr. | {' '.join(per_year)}")
     return lines
 
 

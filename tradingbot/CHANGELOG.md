@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.23
+- Fix Hauptbot: Fehlten am Rotationstag die Kursdaten, hätte der Bot alles verkauft und wäre einen Monat in bar geblieben. Jetzt verschiebt er die Rotation und versucht es im nächsten Zyklus wieder.
+- Fix Hauptbot: Kurse für das Signal sind jetzt um Splits und Dividenden bereinigt, wie im Backtest. Ein Aktiensplit sah bisher wie ein Kurssturz aus.
+- Fix beide: Bricht die Verbindung beim Senden einer Order ab, prüft der Bot, ob sie angekommen ist, statt sie doppelt zu senden. Nicht ausgeführte Reste werden storniert, Teilverkäufe richtig verbucht.
+- Fix beide: Zeitlimit für alle Abrufe bei Alpaca, RSS und Claude. Eine hängende Verbindung konnte den Bot unbemerkt anhalten.
+- Fix Hauptbot: Klappt beim Not-Aus ein Verkauf nicht, versucht der Bot es weiter.
+- Hauptbot: Nach einem Notverkauf (Nachricht, SEC) wird dieselbe Aktie frühestens nach 2 Tagen wieder gekauft, vorher nach 2 Stunden.
+- Hauptbot: Einzahlungen heben den Höchststand mit an, damit sie keinen Rückgang verdecken.
+- Daytrader: Die SEC-Prüfung berücksichtigt auch Meldungen vom Vorabend.
+- Backtest beim Start: neuer Block LANGZEIT ab 2017 mit Ergebnis je Jahr und dem Vergleich „alle Aktien gleich gewichtet“.
+- Bibliotheken auf geprüfte Versionen begrenzt.
+
 ## 0.8.22
 - Daytrader-Startvergleich: RSI-Obergrenze beim Kauf 75 (aktiv) gegen 72 und 70, dazu Ergebnis je RSI-Bereich (DAYTRADER-RSI). Nur Backtest, Live-Handel unverändert.
 

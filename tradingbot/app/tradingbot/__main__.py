@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import socket
 import sys
 
 from .broker import make_broker
@@ -24,6 +25,7 @@ def main(argv=None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    socket.setdefaulttimeout(30)  # RSS-Abruf hat sonst kein Zeitlimit und könnte den Bot anhalten
     load_env_file()
     cfg = load_config(args.config)
 
@@ -105,6 +107,16 @@ def backtest(cfg, years: float, variants: bool = False) -> int:
                 out.info(line)
         except Exception:
             logging.getLogger(__name__).exception("Momentum-Vergleich fehlgeschlagen")
+        try:  # über 10 Jahre mit Crash 2020 und Bärenmarkt 2022, statt nur die letzten 3 guten Jahre
+            from alpaca.data.enums import DataFeed
+
+            from .momentum import long_term
+            bars.clear()
+            sip = broker.history([s for s in syms if s], datetime(2016, 1, 1, tzinfo=timezone.utc), feed=DataFeed.SIP)
+            for line in long_term(sip, sets[0][1], sets[-2][1], cfg.benchmark):
+                out.info(line)
+        except Exception:
+            logging.getLogger(__name__).exception("Langzeit-Vergleich fehlgeschlagen")
     return 0
 
 

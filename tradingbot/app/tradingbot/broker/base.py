@@ -45,6 +45,11 @@ class Fill:
     side: str
     qty: float
     price: float
+    remaining: float = 0.0  # Verkauf nur teilweise ausgeführt: so viele Stück liegen noch im Depot
+
+    @property
+    def sold_fraction(self) -> float:
+        return self.qty / (self.qty + self.remaining) if self.remaining > 1e-6 else 1.0
 
 
 class Broker(ABC):

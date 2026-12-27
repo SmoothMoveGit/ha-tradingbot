@@ -20,8 +20,15 @@ class RiskManager:
         if last is None or not self.r.monthly_deposit or month <= int(last):
             return 0.0
         amount = self.r.monthly_deposit * (month - int(last))
-        self.storage.set("deposits_total", self.deposits() + amount)
+        self._book(amount)
         return amount
+
+    def _book(self, amount: float) -> None:
+        """Einzahlung buchen. Der Höchststand steigt mit, sonst würde frisches Geld einen Verlust verdecken."""
+        self.storage.set("deposits_total", self.deposits() + amount)
+        peak = self.storage.get("peak_value")
+        if peak is not None:
+            self.storage.set("peak_value", float(peak) + amount)
 
     def apply_extra_deposits(self) -> float:
         """Bucht den neuen Teil der Sonderzahlungen (Option ist die Summe aller Sonderzahlungen)."""
@@ -30,7 +37,7 @@ class RiskManager:
         if amount <= 0:
             return 0.0
         self.storage.set("extra_deposits_booked", self.r.extra_deposits)
-        self.storage.set("deposits_total", self.deposits() + amount)
+        self._book(amount)
         return amount
 
     def bot_capital(self) -> float:

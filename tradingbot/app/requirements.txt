@@ -1,4 +1,4 @@
-alpaca-py>=0.44
-feedparser>=6.0
-PyYAML>=6.0
-anthropic>=0.40  # optional, nur für sentiment_engine: claude
+alpaca-py>=0.45,<0.46
+feedparser>=6.0,<7
+PyYAML>=6.0,<7
+anthropic>=2.25,<3  # optional, nur für sentiment_engine: claude
