@@ -73,6 +73,29 @@ DEFAULT_RELATED: dict[str, list[str]] = {
     "V": ["MA", "PYPL", "AXP"],
     "KO": ["PEP", "KDP"],
     "JNJ": ["PFE", "MRK", "ABBV"],
+    "AMD": ["NVDA", "INTC", "TSM"], "AVGO": ["TSM", "AAPL"], "TSLA": ["RIVN", "GM", "F"], "NFLX": ["DIS", "WBD"],
+    "ORCL": ["MSFT", "CRM"], "CRM": ["NOW", "ORCL"], "COST": ["WMT", "TGT"], "WMT": ["COST", "TGT", "AMZN"],
+    "XOM": ["CVX", "COP"], "UNH": ["CVS", "CI", "HUM"], "MA": ["V", "PYPL", "AXP"], "HD": ["LOW"],
+    "PG": ["CL", "KMB"], "LLY": ["NVO", "PFE"], "BAC": ["JPM", "C", "WFC"], "PLTR": ["SNOW"],
+    "UBER": ["LYFT", "DASH"], "MU": ["NVDA", "WDC"], "QCOM": ["AAPL", "ARM"], "ADBE": ["CRM", "FIG"],
+    "INTC": ["AMD", "TSM"], "PYPL": ["SQ", "V", "MA"], "PEP": ["KO", "KDP"], "CSCO": ["ANET"], "DIS": ["NFLX", "CMCSA"],
+}
+
+# Feste Liste für das Profil "momentum_breit": die 10 Grundwerte plus 25 weitere große US-Aktien
+BROAD_WATCHLIST: list[str] = [
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "V", "KO", "JNJ",
+    "AMD", "AVGO", "TSLA", "NFLX", "ORCL", "CRM", "COST", "WMT", "XOM", "UNH", "MA", "HD", "PG", "LLY", "BAC",
+    "PLTR", "UBER", "MU", "QCOM", "ADBE", "INTC", "PYPL", "PEP", "CSCO", "DIS",
+]
+BROAD_ALIASES: dict[str, list[str]] = {
+    "AAPL": ["Apple", "iPhone"], "MSFT": ["Microsoft"], "NVDA": ["Nvidia"], "AMZN": ["Amazon"],
+    "GOOGL": ["Google", "Alphabet"], "META": ["Meta", "Facebook", "Instagram"], "JPM": ["JPMorgan"], "V": ["Visa"],
+    "KO": ["Coca-Cola"], "JNJ": ["Johnson & Johnson"], "AMD": ["Advanced Micro Devices"], "AVGO": ["Broadcom"],
+    "TSLA": ["Tesla"], "NFLX": ["Netflix"], "ORCL": ["Oracle"], "CRM": ["Salesforce"], "COST": ["Costco"],
+    "WMT": ["Walmart"], "XOM": ["Exxon", "ExxonMobil"], "UNH": ["UnitedHealth"], "MA": ["Mastercard"],
+    "HD": ["Home Depot"], "PG": ["Procter & Gamble"], "LLY": ["Eli Lilly"], "BAC": ["Bank of America"],
+    "PLTR": ["Palantir"], "UBER": ["Uber"], "MU": ["Micron"], "QCOM": ["Qualcomm"], "ADBE": ["Adobe"],
+    "INTC": ["Intel"], "PYPL": ["PayPal"], "PEP": ["PepsiCo", "Pepsi"], "CSCO": ["Cisco"], "DIS": ["Disney"],
 }
 
 
@@ -141,10 +164,16 @@ PROFILES: dict[str, dict] = {
                            "daily_loss_limit_pct": 0.10, "max_drawdown_pct": 0.50}},
     # Momentum-Rotation: monatlich die 4 Aktien mit der besten 12-Monats-Rendite (ohne letzten Monat), je 25 %.
     # Keine Stops (im Backtest besser), Notbremse bleiben SEC-Meldungen, sehr schlechte Nachrichten und Not-Aus.
-    "momentum": {"strategy": {**_TREND_STRATEGY, "rotation": True},
+    "momentum": {"strategy": {**_TREND_STRATEGY, "rotation": True, "rotation_top_n": 4},
                  "risk": {"stop_loss_pct": 1.0, "trailing_stop_pct": 1.0, "take_profit_pct": 100.0,
                           "broker_stops": False, "max_positions": 4, "max_position_pct": 0.25,
                           "min_cash_reserve_pct": 0.0, "daily_loss_limit_pct": 0.10, "max_drawdown_pct": 0.50}},
+}
+# Wie momentum, aber breiter gestreut: Top 10 aus 35 Aktien, je 10 %. Die Liste ist Teil des Profils.
+PROFILES["momentum_breit"] = {
+    "watchlist": BROAD_WATCHLIST,
+    "strategy": {**PROFILES["momentum"]["strategy"], "rotation_top_n": 10},
+    "risk": {**PROFILES["momentum"]["risk"], "max_positions": 10, "max_position_pct": 0.10},
 }
 
 
@@ -157,6 +186,9 @@ def load_config(path: str | Path | None = None) -> Config:
         if profile not in PROFILES:
             raise ValueError(f"Strategie muss eine von {', '.join(PROFILES)} sein")
         _merge(cfg, copy.deepcopy(PROFILES[profile]))
+        for sym, names in BROAD_ALIASES.items():  # eigene Namen aus der Konfiguration haben Vorrang
+            if sym in cfg.watchlist:
+                cfg.aliases.setdefault(sym, list(names))
     if os.getenv("TRADINGBOT_MODE"):
         cfg.mode = os.environ["TRADINGBOT_MODE"]
     if os.getenv("TRADINGBOT_START_BUDGET"):

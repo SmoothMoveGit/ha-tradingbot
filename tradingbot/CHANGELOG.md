@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.24
+- Neue Strategie *momentum_breit*: monatlich die Top 10 aus 35 großen US-Aktien, je 10 % (Michis Wahl nach dem Langzeit-Test). Aktiv erst, wenn sie in den Optionen eingestellt ist.
+- Fix: Nachrichten ohne Börsenkürzel wurden über Wortanfänge zugeordnet (V traf „very“, KO „Korea“). Jetzt zählen nur ganze Wörter.
+- LANGZEIT zeigt zusätzlich, welche Aktien das Ergebnis im laufenden Jahr getragen haben, und mögliche Datenfehler.
+
 ## 0.8.23
 - Fix Hauptbot: Fehlten am Rotationstag die Kursdaten, hätte der Bot alles verkauft und wäre einen Monat in bar geblieben. Jetzt verschiebt er die Rotation und versucht es im nächsten Zyklus wieder.
 - Fix Hauptbot: Kurse für das Signal sind jetzt um Splits und Dividenden bereinigt, wie im Backtest. Ein Aktiensplit sah bisher wie ein Kurssturz aus.

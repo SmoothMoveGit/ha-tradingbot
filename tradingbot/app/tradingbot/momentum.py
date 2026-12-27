@@ -44,6 +44,8 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
     cash, held, paid, units = budget, {}, budget, 0.0
     peak, max_dd, month, trades = 1.0, 0.0, None, 0
     year_end: dict[int, float] = {}
+    contrib: dict[int, dict[str, float]] = {}  # Gewinn je Aktie und Jahr
+    last: dict[str, float] = {}
     for d in days:
         m = d.year * 12 + d.month
         new_month = m != month
@@ -55,6 +57,11 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
         if benchmark in series and not units and price(benchmark, d):
             units = budget / price(benchmark, d)
         month = m
+        for s, q in held.items():
+            if p := price(s, d):
+                by = contrib.setdefault(d.year, {})
+                by[s] = by.get(s, 0.0) + q * (p - last.get(s, p))
+        last = {s: price(s, d) or last.get(s, 0.0) for s in symbols if s in series}
         if new_month:
             pick: list[str] = []
             slots = min(top_n, sum(1 for s in symbols if s in series and len(hist(s, d)) > lookback)) or top_n
@@ -98,7 +105,7 @@ def run_momentum(bars: dict[str, list[Bar]], symbols: list[str], start: date, en
     final = cash + sum(q * hist(s, days[-1])[-1] for s, q in held.items())
     bench_final = units * price(benchmark, days[-1]) if benchmark in series else None
     return {"start": days[0], "end": days[-1], "paid_in": paid, "final": final, "return_pct": final / paid - 1,
-            "max_drawdown_pct": max_dd, "trades": trades, "year_end": year_end,
+            "max_drawdown_pct": max_dd, "trades": trades, "year_end": year_end, "contrib": contrib,
             "benchmark_return_pct": bench_final / paid - 1 if bench_final else None}
 
 
@@ -150,7 +157,7 @@ def long_term(bars: dict[str, list[Bar]], small: list[str], big: list[str], benc
     end = max(b[-1].time.date() for s in small if (b := bars.get(s)))
     raw = dict(abs_filter=False, regime=None)
     variants = [
-        (f"Top 4 aus {len(small)} (aktiv)", small, dict(top_n=4, **raw)),
+        (f"Top 4 aus {len(small)}", small, dict(top_n=4, **raw)),
         (f"Top 4 aus {len(small)} + Filter", small, dict(top_n=4)),
         (f"alle {len(small)} gleich", small, dict(top_n=len(small), **raw)),
         (f"Top 4 aus {len(big)}", big, dict(top_n=4, **raw)),
@@ -170,6 +177,15 @@ def long_term(bars: dict[str, list[Bar]], small: list[str], big: list[str], benc
             prev = v
         lines.append(f"  {name:24} {(1 + r['return_pct']) ** (1 / years) - 1:+6.1%} pro Jahr, Rückg. "
                      f"{r['max_drawdown_pct']:4.0%}, {r['trades']:4d} Tr. | {' '.join(per_year)}")
+        if len(syms) == len(big) and kw["top_n"] == 10 and kw.get("regime", "") is None:
+            y = r["end"].year
+            begin = r["year_end"].get(y - 1, 10_000.0)
+            best = sorted(r["contrib"].get(y, {}).items(), key=lambda kv: -kv[1])
+            lines.append(f"  Beiträge {y} zu {name}: " + ", ".join(f"{s} {v / begin:+.1%}" for s, v in best))
+    # Tagessprünge über 30 % können Datenfehler sein (z.B. ein nicht bereinigter Split)
+    jumps = [f"{s} {b.time.date()} {b.close / a.close - 1:+.0%}" for s in big for a, b in zip(bars.get(s, []), bars.get(s, [])[1:])
+             if a.close and abs(b.close / a.close - 1) > 0.30]
+    lines.append("  Tagessprünge über 30 %: " + (", ".join(jumps) or "keine"))
     return lines
 
 

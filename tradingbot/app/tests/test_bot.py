@@ -1098,3 +1098,49 @@ def test_long_term_report_has_equal_weight_control():
     lines = long_term(bars, ["A", "B"], ["A", "B"], None)
     assert "2017-02-01" in lines[0]
     assert any("alle 2 gleich" in x and "18 " in x for x in lines) and any("SPY halten" in x for x in lines)
+
+
+def test_broad_momentum_profile(monkeypatch, tmp_path):
+    from tradingbot.backtest import watchlist_sets
+    from tradingbot.config import BROAD_ALIASES, BROAD_WATCHLIST
+    p = tmp_path / "c.yaml"
+    p.write_text("watchlist: [AAPL]\naliases: {AAPL: [MeinApfel]}\n")
+    monkeypatch.setenv("TRADINGBOT_PROFILE", "momentum_breit")
+    cfg = load_config(p)
+    assert cfg.watchlist == BROAD_WATCHLIST and len(set(cfg.watchlist)) == 35
+    assert set(BROAD_WATCHLIST) == set(watchlist_sets(BROAD_WATCHLIST[:10])[-2][1])  # wie im Backtest geprüft
+    assert set(BROAD_ALIASES) == set(BROAD_WATCHLIST)
+    assert cfg.aliases["AAPL"] == ["MeinApfel"] and cfg.aliases["TSLA"] == ["Tesla"]
+    assert cfg.strategy.rotation and cfg.strategy.rotation_top_n == 10 and cfg.risk.max_position_pct == 0.10
+    monkeypatch.setenv("TRADINGBOT_PROFILE", "momentum")
+    assert load_config(p).strategy.rotation_top_n == 4 and load_config(p).watchlist == ["AAPL"]
+
+
+def test_switch_to_broad_rotation_waits_for_next_month():
+    from tradingbot.config import PROFILES, _merge
+    syms = [f"S{i}" for i in range(14)]
+    bot, broker = make_bot(syms, 1000.0)
+    _merge(bot.cfg, PROFILES["momentum"])
+    bot.cfg.strategy.rotation_lookback, bot.cfg.strategy.rotation_skip = 30, 5
+    for k, s in enumerate(syms):
+        for i in range(40):
+            broker.set_price(s, 100 * (1 + 0.01 - 0.001 * k) ** i)
+    bot.run_cycle(today=date(2026, 12, 1))
+    assert len(bot.storage.all_meta()) == 4
+    n = bot.storage.trade_count()
+    _merge(bot.cfg, {k: v for k, v in PROFILES["momentum_breit"].items() if k == "risk"})
+    bot.cfg.strategy.rotation_top_n = 10
+    bot.run_cycle(today=date(2026, 12, 28))  # Umstellung mitten im Monat: noch nichts handeln
+    assert bot.storage.trade_count() == n
+    bot.run_cycle(today=date(2027, 1, 4))
+    meta = bot.storage.all_meta()
+    assert set(meta) == set(syms[:10])
+    assert all(p.market_value == pytest.approx(100, abs=2) for p in broker.positions().values())
+
+
+def test_ticker_matching_needs_whole_words():
+    from tradingbot.news import MARKET, tag_symbols
+    al = {"V": ["Visa"], "MA": ["Mastercard"], "AAPL": ["Apple"]}
+    wl = ["V", "KO", "MA", "AAPL"]
+    assert tag_symbols({"headline": "Korea market very weak"}, wl, al) == [MARKET]
+    assert tag_symbols({"headline": "Apple's iPhone sales, KO dividend"}, wl, al) == ["KO", "AAPL"]
