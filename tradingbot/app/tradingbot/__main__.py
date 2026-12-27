@@ -73,8 +73,10 @@ def status(cfg) -> int:
 
 def backtest(cfg, years: float, variants: bool = False) -> int:
     """Regeln gegen echte Alpaca-Tageskurse der letzten Jahre testen."""
+    import copy
     from datetime import datetime, timedelta, timezone
 
+    from .config import BROAD_WATCHLIST, PROFILES, _merge
     from .backtest import (WARMUP_DAYS, compare_watchlists, format_result, format_variants, run_backtest,
                            run_variants, watchlist_sets)
     from .broker.alpaca import AlpacaBroker
@@ -88,6 +90,8 @@ def backtest(cfg, years: float, variants: bool = False) -> int:
     for line in format_result(run_backtest(cfg, bars, start.date())):
         out.info(line)
     if variants:
+        if cfg.watchlist == BROAD_WATCHLIST:  # Vergleiche weiter auf den 10 Grundwerten, "breit" steht daneben
+            cfg = _merge(copy.deepcopy(cfg), {**copy.deepcopy(PROFILES["momentum"]), "watchlist": BROAD_WATCHLIST[:10]})
         cut = (end - timedelta(days=365)).date()
         for line in format_variants(run_variants(cfg, bars, start.date(), cut, end.date())):
             out.info(line)

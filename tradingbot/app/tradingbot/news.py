@@ -83,12 +83,13 @@ def related_symbols(item: dict, watchlist: list[str], related: dict[str, list[st
 def tag_symbols(item: dict, watchlist: list[str], aliases: dict[str, list[str]]) -> list[str]:
     """Ordnet eine Nachricht Aktien zu (über Ticker oder Firmennamen). Ohne Treffer: Gesamtmarkt."""
     syms = [s for s in item.get("symbols", []) if s in watchlist]
-    text = f" {item['headline']} {item.get('summary', '')} ".lower()
+    raw = f" {item['headline']} {item.get('summary', '')} "
     for sym in watchlist:
         if sym in syms:
             continue
-        names = aliases.get(sym, []) + [sym]
-        if any(f" {n.lower()}" in text for n in names):
+        # nur ganze Wörter, Kürzel nur in Großbuchstaben: sonst träfe V "very", KO "Korea" und MA "market"
+        if re.search(rf"(?<!\w){re.escape(sym)}(?!\w)", raw) or any(
+                re.search(rf"(?<!\w){re.escape(n)}(?!\w)", raw, re.IGNORECASE) for n in aliases.get(sym, [])):
             syms.append(sym)
     return syms or [MARKET]
 
